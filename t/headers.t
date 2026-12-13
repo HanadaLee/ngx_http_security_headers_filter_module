@@ -146,3 +146,45 @@ content-type: text/css; charset=utf-8
 !x-frame-options
 !x-xss-protection
 !referrer-policy
+
+
+
+=== TEST 8: clear an upstream HSTS field over plain HTTP
+--- config
+    location = /source {
+        hsts bypass;
+        add_header Strict-Transport-Security max-age=99;
+        return 200 "ok\n";
+    }
+    location = /check {
+        hsts on;
+        security_headers on;
+        proxy_pass http://127.0.0.1:$TEST_NGINX_SERVER_PORT/source;
+    }
+--- request
+    GET /check
+--- response_body
+ok
+--- response_headers
+!Strict-Transport-Security
+X-Content-Type-Options: nosniff
+
+
+
+=== TEST 9: bypass keeps the upstream HSTS field
+--- config
+    location = /source {
+        hsts bypass;
+        add_header Strict-Transport-Security max-age=99;
+        return 200 "ok\n";
+    }
+    location = /check {
+        hsts bypass;
+        proxy_pass http://127.0.0.1:$TEST_NGINX_SERVER_PORT/source;
+    }
+--- request
+    GET /check
+--- response_body
+ok
+--- response_headers
+Strict-Transport-Security: max-age=99

@@ -262,7 +262,7 @@ static ngx_command_t  ngx_http_security_headers_commands[] = {
       offsetof(ngx_http_security_headers_loc_conf_t, xss),
       &ngx_http_x_xss_protection },
 
-     { ngx_string("security_headers_x_frame_options"),
+    { ngx_string("security_headers_x_frame_options"),
       NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
 #if (NGX_EXPR)
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
@@ -365,10 +365,10 @@ ngx_http_security_headers_filter(ngx_http_request_t *r)
     ngx_str_t          key;
     ngx_str_t          val;
 #if (NGX_HTTP_SSL)
-    u_char             buf[128];
+    size_t             len;
     u_char            *p;
-    time_t             hsts_max_age;
-    ngx_flag_t         hsts_includesubdomains, hsts_preload;
+    time_t             max_age;
+    ngx_flag_t         subdomains, preload;
     ngx_uint_t         hsts;
 #endif
     ngx_flag_t         enable;
@@ -383,15 +383,8 @@ ngx_http_security_headers_filter(ngx_http_request_t *r)
 
 #if (NGX_EXPR)
     hsts = ngx_http_get_expr_enum_value(r, slcf->hsts);
-    hsts_max_age = ngx_http_get_expr_sec_value(r, slcf->hsts_max_age);
-    hsts_includesubdomains = ngx_http_get_expr_flag_value(r,
-                                                  slcf->hsts_includesubdomains);
-    hsts_preload = ngx_http_get_expr_flag_value(r, slcf->hsts_preload);
 #else
     hsts = slcf->hsts;
-    hsts_max_age = slcf->hsts_max_age;
-    hsts_includesubdomains = slcf->hsts_includesubdomains;
-    hsts_preload = slcf->hsts_preload;
 #endif
 
     if (hsts == NGX_HTTP_SECURITY_HEADER_BYPASS) {
@@ -401,20 +394,38 @@ ngx_http_security_headers_filter(ngx_http_request_t *r)
     ngx_str_set(&key, "Strict-Transport-Security");
 
     if (hsts == NGX_HTTP_HSTS_ON && r->connection->ssl) {
-        p = buf;
-        p = ngx_snprintf(p, buf + sizeof(buf) - p, "max-age=%T",
-                         hsts_max_age);
 
-        if (hsts_includesubdomains == 1) {
-            p = ngx_snprintf(p, buf + sizeof(buf) - p, "; includeSubDomains");
+#if (NGX_EXPR)
+        max_age = ngx_http_get_expr_sec_value(r, slcf->hsts_max_age);
+        subdomains = ngx_http_get_expr_flag_value(r,
+                                                  slcf->hsts_includesubdomains);
+        preload = ngx_http_get_expr_flag_value(r, slcf->hsts_preload);
+#else
+        max_age = slcf->hsts_max_age;
+        subdomains = slcf->hsts_includesubdomains;
+        preload = slcf->hsts_preload;
+#endif
+
+        len = sizeof("max-age=; includeSubDomains; preload") - 1
+              + NGX_TIME_T_LEN;
+
+        val.data = ngx_pnalloc(r->pool, len);
+        if (val.data == NULL) {
+            return NGX_ERROR;
         }
 
-        if (hsts_preload == 1) {
-            p = ngx_snprintf(p, buf + sizeof(buf) - p, "; preload");
+        p = ngx_sprintf(val.data, "max-age=%T", max_age);
+
+        if (subdomains == 1) {
+            p = ngx_cpymem(p, "; includeSubDomains",
+                           sizeof("; includeSubDomains") - 1);
         }
 
-        val.data = buf;
-        val.len = p - buf;
+        if (preload == 1) {
+            p = ngx_cpymem(p, "; preload", sizeof("; preload") - 1);
+        }
+
+        val.len = p - val.data;
 
     } else {
         ngx_str_null(&val);
@@ -422,10 +433,9 @@ ngx_http_security_headers_filter(ngx_http_request_t *r)
 
     ngx_http_security_headers_set_by_search(r, &key, &val);
 
-#endif
-
 security_headers:
 
+#endif
 
     /* add security headers other than hsts */
 #if (NGX_EXPR)
