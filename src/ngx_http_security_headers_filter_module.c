@@ -1,11 +1,13 @@
 /*
  * Copyright (c) 2019 Danila Vershinin ( https://www.getpagespeed.com )
+ * Copyright (c) Hanada
  */
 
 
 #include <ngx_config.h>
 #include <ngx_core.h>
 #include <ngx_http.h>
+#include <nginx.h>
 #include <ngx_string.h>
 #if (NGX_EXPR)
 #include <ngx_http_expr_module.h>
@@ -360,21 +362,21 @@ static ngx_http_output_header_filter_pt  ngx_http_next_header_filter;
 static ngx_int_t
 ngx_http_security_headers_filter(ngx_http_request_t *r)
 {
-    ngx_http_security_headers_loc_conf_t  *slcf;
-
-    ngx_str_t          key;
-    ngx_str_t          val;
 #if (NGX_HTTP_SSL)
-    size_t             len;
-    u_char            *p;
-    time_t             max_age;
-    ngx_flag_t         subdomains, preload;
-    ngx_uint_t         hsts;
+    size_t                                 len;
+    u_char                                *p;
+    time_t                                 max_age;
 #endif
-    ngx_flag_t         enable;
+    ngx_str_t                              key, val;
+    ngx_flag_t                             enable;
+#if (NGX_HTTP_SSL)
+    ngx_flag_t                             subdomains, preload;
+    ngx_uint_t                             hsts;
+#endif
 #if (NGX_EXPR)
-    ngx_uint_t         xss, fo, rp, xo;
+    ngx_uint_t                             xss, fo, rp, xo;
 #endif
+    ngx_http_security_headers_loc_conf_t  *slcf;
 
     slcf = ngx_http_get_module_loc_conf(r,
                                       ngx_http_security_headers_filter_module);
@@ -431,7 +433,9 @@ ngx_http_security_headers_filter(ngx_http_request_t *r)
         ngx_str_null(&val);
     }
 
-    ngx_http_security_headers_set_by_search(r, &key, &val);
+    if (ngx_http_security_headers_set_by_search(r, &key, &val) != NGX_OK) {
+        return NGX_ERROR;
+    }
 
 security_headers:
 
@@ -480,7 +484,9 @@ security_headers:
             ngx_str_null(&val);
         }
 
-        ngx_http_security_headers_set_by_search(r, &key, &val);
+        if (ngx_http_security_headers_set_by_search(r, &key, &val) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     /* add X-XSS-Protection */
@@ -514,7 +520,9 @@ security_headers:
             ngx_str_null(&val);
         }
 
-        ngx_http_security_headers_set_by_search(r, &key, &val);
+        if (ngx_http_security_headers_set_by_search(r, &key, &val) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     /* add X-Frame-Options */
@@ -544,7 +552,9 @@ security_headers:
             ngx_str_null(&val);
         }
 
-        ngx_http_security_headers_set_by_search(r, &key, &val);
+        if (ngx_http_security_headers_set_by_search(r, &key, &val) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     /* add Referrer-Policy */
@@ -599,7 +609,9 @@ security_headers:
             ngx_str_null(&val);
         }
 
-        ngx_http_security_headers_set_by_search(r, &key, &val);
+        if (ngx_http_security_headers_set_by_search(r, &key, &val) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     /* proceed to the next handler in chain */
@@ -757,11 +769,13 @@ static ngx_int_t
 ngx_http_security_headers_set_by_search(ngx_http_request_t *r,
     ngx_str_t *key, ngx_str_t *value)
 {
-    ngx_list_part_t            *part;
-    ngx_uint_t                  i;
-    ngx_table_elt_t            *h;
-    ngx_flag_t                  matched = 0;
+    u_char           *lowcase;
+    ngx_uint_t        i;
+    ngx_flag_t        matched;
+    ngx_list_part_t  *part;
+    ngx_table_elt_t  *h;
 
+    matched = 0;
     part = &r->headers_out.headers.part;
     h = part->elts;
 
@@ -805,35 +819,33 @@ matched:
         matched = 1;
     }
 
-    if (matched){
+    if (!matched && value->len == 0) {
         return NGX_OK;
     }
 
-    /* XXX we still need to create header slot even if the value
-     * is empty because some builtin headers like Last-Modified
-     * relies on this to get cleared
-     */
+    if (matched) {
+        return NGX_OK;
+    }
+
+    lowcase = ngx_pnalloc(r->pool, key->len);
+    if (lowcase == NULL) {
+        return NGX_ERROR;
+    }
+
+    ngx_strlow(lowcase, key->data, key->len);
+
     h = ngx_list_push(&r->headers_out.headers);
     if (h == NULL) {
         return NGX_ERROR;
     }
 
-    if (value->len == 0) {
-        h->hash = 0;
-
-    } else {
-        h->hash = 1;
-    }
-
+    h->hash = (value->len != 0);
     h->key = *key;
     h->value = *value;
-
-    h->lowcase_key = ngx_pnalloc(r->pool, h->key.len);
-    if (h->lowcase_key == NULL) {
-        return NGX_ERROR;
-    }
-
-    ngx_strlow(h->lowcase_key, h->key.data, h->key.len);
+    h->lowcase_key = lowcase;
+#if (nginx_version >= 1023000)
+    h->next = NULL;
+#endif
 
     return NGX_OK;
 }
